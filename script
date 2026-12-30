@@ -1,0 +1,292 @@
+-- Flail Toggle
+-- Disables / enables the whole flail state on your client: animation, physics, spin,
+-- and the "flailing" value that lock-on and attacks check.
+-- Press F to toggle. A popup slides in at the top right, then slides away.
+-- From another script: getgenv().FlailToggle(true) = disable, (false) = enable, () = flip
+
+local CFG = {
+    Key      = Enum.KeyCode.F,
+    ShowTime = 2.2,   -- seconds the popup stays on screen
+    Width    = 250,
+    Height   = 62,
+    Margin   = 16,    -- gap from the top and right edges
+}
+
+local Players      = game:GetService("Players")
+local UIS          = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local LP           = Players.LocalPlayer
+
+-- Running the script again replaces the old copy instead of stacking on it
+if getgenv().__FlailCleanup then pcall(getgenv().__FlailCleanup) end
+
+---------------------------------------------------------------------------
+-- POPUP
+---------------------------------------------------------------------------
+local COLOR = {
+    Card = Color3.fromRGB(20, 20, 24),
+    Edge = Color3.fromRGB(255, 255, 255),
+    Text = Color3.fromRGB(245, 245, 247),
+    Sub  = Color3.fromRGB(150, 150, 160),
+    On   = Color3.fromRGB(74, 222, 128),
+    Off  = Color3.fromRGB(248, 113, 113),
+}
+
+local function make(class, props, parent)
+    local inst = Instance.new(class)
+    for k, v in pairs(props) do inst[k] = v end
+    inst.Parent = parent
+    return inst
+end
+
+local function tween(inst, time, style, dir, goal)
+    local t = TweenService:Create(inst, TweenInfo.new(time, style, dir), goal)
+    t:Play()
+    return t
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name           = "FlailToggleGui"
+gui.ResetOnSpawn   = false
+gui.DisplayOrder   = 999
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function() gui.Parent = (gethui and gethui()) or game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = LP:WaitForChild("PlayerGui") end
+
+local SHOWN  = UDim2.new(1, -CFG.Margin, 0, CFG.Margin)
+local HIDDEN = UDim2.new(1, CFG.Width + 20, 0, CFG.Margin)
+
+-- CanvasGroup fades everything inside it as one piece
+local toast = make("CanvasGroup", {
+    AnchorPoint            = Vector2.new(1, 0),
+    Position               = HIDDEN,
+    Size                   = UDim2.fromOffset(CFG.Width, CFG.Height),
+    BackgroundTransparency = 1,
+    GroupTransparency      = 1,
+    Visible                = false,
+}, gui)
+
+-- inset by 1px so the outline isn't clipped by the CanvasGroup
+local card = make("Frame", {
+    Position         = UDim2.fromOffset(1, 1),
+    Size             = UDim2.new(1, -2, 1, -2),
+    BackgroundColor3 = COLOR.Card,
+    BorderSizePixel  = 0,
+}, toast)
+make("UICorner", { CornerRadius = UDim.new(0, 12) }, card)
+make("UIStroke", { Color = COLOR.Edge, Transparency = 0.9, Thickness = 1 }, card)
+
+local badge = make("Frame", {
+    AnchorPoint            = Vector2.new(0, 0.5),
+    Position               = UDim2.new(0, 14, 0.5, -1),
+    Size                   = UDim2.fromOffset(30, 30),
+    BackgroundTransparency = 0.85,
+    BorderSizePixel        = 0,
+}, card)
+make("UICorner", { CornerRadius = UDim.new(1, 0) }, badge)
+
+local dot = make("Frame", {
+    AnchorPoint     = Vector2.new(0.5, 0.5),
+    Position        = UDim2.fromScale(0.5, 0.5),
+    Size            = UDim2.fromOffset(10, 10),
+    BorderSizePixel = 0,
+}, badge)
+make("UICorner", { CornerRadius = UDim.new(1, 0) }, dot)
+
+local title = make("TextLabel", {
+    Position               = UDim2.fromOffset(56, 12),
+    Size                   = UDim2.new(1, -68, 0, 18),
+    BackgroundTransparency = 1,
+    Font                   = Enum.Font.GothamBold,
+    TextSize               = 14,
+    TextColor3             = COLOR.Text,
+    TextXAlignment         = Enum.TextXAlignment.Left,
+    Text                   = "",
+}, card)
+
+local sub = make("TextLabel", {
+    Position               = UDim2.fromOffset(56, 30),
+    Size                   = UDim2.new(1, -68, 0, 16),
+    BackgroundTransparency = 1,
+    Font                   = Enum.Font.Gotham,
+    TextSize               = 12,
+    TextColor3             = COLOR.Sub,
+    TextXAlignment         = Enum.TextXAlignment.Left,
+    TextTruncate           = Enum.TextTruncate.AtEnd,
+    Text                   = "",
+}, card)
+
+-- thin line that drains while the popup is up
+local track = make("Frame", {
+    AnchorPoint            = Vector2.new(0, 1),
+    Position               = UDim2.new(0, 14, 1, -5),
+    Size                   = UDim2.new(1, -28, 0, 2),
+    BackgroundTransparency = 1,
+}, card)
+local bar = make("Frame", {
+    Size            = UDim2.fromScale(1, 1),
+    BorderSizePixel = 0,
+}, track)
+make("UICorner", { CornerRadius = UDim.new(1, 0) }, bar)
+
+local popupId, barTween = 0, nil
+
+local function popup(titleText, subText, color)
+    popupId = popupId + 1
+    local id = popupId
+    local wasVisible = toast.Visible
+
+    title.Text = titleText
+    sub.Text   = subText
+
+    -- already on screen: blend to the new colour. Otherwise set it before sliding in.
+    for _, f in ipairs({ badge, dot, bar }) do
+        if wasVisible then
+            tween(f, 0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, { BackgroundColor3 = color })
+        else
+            f.BackgroundColor3 = color
+        end
+    end
+
+    toast.Visible = true
+    tween(toast, 0.45, Enum.EasingStyle.Quint, Enum.EasingDirection.Out, {
+        Position = SHOWN, GroupTransparency = 0,
+    })
+
+    dot.Size = UDim2.fromOffset(4, 4)
+    tween(dot, 0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out, { Size = UDim2.fromOffset(10, 10) })
+
+    if barTween then barTween:Cancel() end
+    bar.Size = UDim2.fromScale(1, 1)
+    barTween = tween(bar, CFG.ShowTime, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, {
+        Size = UDim2.fromScale(0, 1),
+    })
+
+    task.delay(CFG.ShowTime, function()
+        if id ~= popupId then return end -- a newer toggle took over
+        tween(toast, 0.35, Enum.EasingStyle.Quint, Enum.EasingDirection.In, {
+            Position = HIDDEN, GroupTransparency = 1,
+        }).Completed:Connect(function(state)
+            if id == popupId and state == Enum.PlaybackState.Completed then
+                toast.Visible = false
+            end
+        end)
+    end)
+end
+
+---------------------------------------------------------------------------
+-- FLAIL HANDLER
+---------------------------------------------------------------------------
+local flailDisabled = false
+local touched = {}      -- game connections we disabled, so we only re-enable our own
+local connections = {}  -- this script's own connections
+local holdConn = nil    -- keeps the flailing value at false while disabled
+
+local function isFlailHandler(conn)
+    local fn = conn.Function
+    if not fn then return false end
+    local ok, consts = pcall(debug.getconstants, fn)
+    if not ok or type(consts) ~= "table" then return false end
+    for _, c in pairs(consts) do
+        if c == "flail" then return true end
+    end
+    return false
+end
+
+local function getFlailValue()
+    local char = LP.Character
+    return char and char:FindFirstChild("flailing")
+end
+
+local function releaseHold()
+    if holdConn then holdConn:Disconnect() end
+    holdConn = nil
+end
+
+local function applyDisable()
+    local v = getFlailValue()
+    if not v then return end
+    releaseHold()
+
+    local all, matched = getconnections(v.Changed), {}
+    for _, conn in ipairs(all) do
+        if isFlailHandler(conn) then matched[#matched + 1] = conn end
+    end
+    -- fallback if the constant check matched nothing
+    if #matched == 0 then matched = all end
+
+    for _, conn in ipairs(matched) do
+        conn:Disable()
+        touched[#touched + 1] = conn
+    end
+
+    -- if a flail is already playing, cancel it
+    local hum = LP.Character:FindFirstChildOfClass("Humanoid")
+    if hum and v.Value then
+        local animator = hum:FindFirstChildOfClass("Animator")
+        if animator then
+            for _, animTrack in ipairs(animator:GetPlayingAnimationTracks()) do
+                if animTrack.Name:lower() == "flail" then animTrack:Stop() end
+            end
+        end
+        if hum:GetState() == Enum.HumanoidStateType.Physics then
+            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+    end
+
+    -- Lock-on and attacks read this value directly, so hold it at false.
+    -- Local only: each time the server sets it to true, it is flipped straight back.
+    -- Connected last so the fallback above can never disable it.
+    v.Value = false
+    holdConn = v.Changed:Connect(function(new)
+        if new then v.Value = false end
+    end)
+end
+
+local function applyEnable()
+    releaseHold()
+    for _, conn in ipairs(touched) do
+        pcall(function() conn:Enable() end)
+    end
+    touched = {}
+end
+
+local function setDisabled(state)
+    if state == nil then state = not flailDisabled end
+    if state ~= flailDisabled then
+        flailDisabled = state
+        if state then applyDisable() else applyEnable() end
+    end
+
+    if flailDisabled then
+        popup("Flailing disabled", "Press " .. CFG.Key.Name .. " to enable", COLOR.Off)
+    else
+        popup("Flailing enabled", "Press " .. CFG.Key.Name .. " to disable", COLOR.On)
+    end
+end
+
+-- the combat script rebuilds its connections on every respawn, so reapply
+connections[#connections + 1] = LP.CharacterAdded:Connect(function(char)
+    touched = {}
+    releaseHold()
+    if not flailDisabled then return end
+    char:WaitForChild("flailing", 10)
+    task.wait(0.5) -- let the combat script connect its handlers first
+    if flailDisabled and LP.Character == char then applyDisable() end
+end)
+
+connections[#connections + 1] = UIS.InputBegan:Connect(function(input, processed)
+    if not processed and input.KeyCode == CFG.Key then setDisabled() end
+end)
+
+getgenv().FlailToggle = setDisabled
+getgenv().__FlailCleanup = function()
+    for _, c in ipairs(connections) do c:Disconnect() end
+    if flailDisabled then
+        flailDisabled = false
+        applyEnable()
+    end
+    gui:Destroy()
+end
+
+popup("Flail Toggle loaded", "Press " .. CFG.Key.Name .. " to disable flailing", COLOR.On)
